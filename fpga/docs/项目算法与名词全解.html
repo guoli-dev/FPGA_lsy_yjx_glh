@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>项目算法与名词全解.md</title>
+<style>
+@page { size: A4; margin: 16mm 14mm; }
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 10.5pt; line-height: 1.55; color: #111; max-width: 190mm; margin: 0 auto;
+}
+h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 6px; }
+h2 { font-size: 14pt; margin-top: 18px; border-left: 5px solid #2a6fdb; padding-left: 8px; }
+h3 { font-size: 12pt; margin-top: 12px; color: #1a1a1a; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 9.5pt;
+       background: #f2f4f7; padding: 1px 4px; border-radius: 3px; }
+pre { background: #f7f8fa; border: 1px solid #d8dde6; border-radius: 4px;
+      padding: 8px 10px; overflow-x: auto; page-break-inside: avoid; }
+pre code { background: none; padding: 0; font-size: 9pt; line-height: 1.35; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; page-break-inside: avoid; }
+th, td { border: 1px solid #bbb; padding: 4px 6px; font-size: 9.5pt; vertical-align: top; }
+th { background: #eef2f8; }
+blockquote { border-left: 4px solid #ccc; margin-left: 0; padding-left: 10px; color: #555; }
+hr { border: none; border-top: 1px dashed #bbb; margin: 14px 0; }
+@media print { body { max-width: none; } }
+</style>
+</head>
+<body>
+<h1 id="ph1p35">PH1P35 视觉系统 · 算法与名词全解</h1>
+<blockquote>
+<p>一册覆盖：系统数据流、14 个模块算法、色块识别专题、60+ 名词、参数速查、答辩问答。
+依据工程 RTL 与 <code>docs/</code> 工作记录；数字均标注来源。</p>
+</blockquote>
+<hr />
+<h1 id="_1">第一部分 系统总览</h1>
+<h2 id="11">1.1 一句话</h2>
+<p>基于安路 PH1P35 的实时数字图像处理系统：MIPI 摄像头输入，FPGA 内完成去马赛克、AE 统计、白平衡、Gamma 和多种图像算法，HDMI 实时输出，支持按键与以太网切换模式。</p>
+<h2 id="12">1.2 数据流（按顺序）</h2>
+<ol>
+<li>MIPI 摄像头（2 lane, RAW10）</li>
+<li>CSI-2 解包 → 40 位（4 个 10 位像素）/拍</li>
+<li>黑电平 BLC</li>
+<li>去马赛克（BGGR 双线性）→ 128 位（4 个 RGB888）/拍</li>
+<li>位宽转换 128→96（4 像素 × 24 位）</li>
+<li>AE 统计（旁路观察，不改数据）</li>
+<li>径向色偏</li>
+<li>AWB（灰度世界）</li>
+<li>Gamma + 饱和度</li>
+<li>Sobel / 卡通 / 色块识别 / 运动检测</li>
+<li>位宽转换 96→128</li>
+<li>OSD（<code>hdmi_mixer</code>）</li>
+<li>TMDS 串行 → HDMI 显示器</li>
+</ol>
+<h2 id="13">1.3 时钟域</h2>
+<table>
+<thead>
+<tr>
+<th>时钟</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MIPI_RX_BYTE_CLK（D-PHY 恢复）</td>
+<td>MIPI 接收</td>
+</tr>
+<tr>
+<td>pll_clk_100m</td>
+<td>ISP 主处理</td>
+</tr>
+<tr>
+<td>pll_clk_24m</td>
+<td>传感器配置、AE 调节</td>
+</tr>
+<tr>
+<td>HDMI_PIXEL_CLK（74.25 MHz）</td>
+<td>像素</td>
+</tr>
+<tr>
+<td>HDMI_SERIAL_CLK（371.25 MHz）</td>
+<td>TMDS 串行</td>
+</tr>
+<tr>
+<td>DDR usr_clk</td>
+<td>帧缓存</td>
+</tr>
+<tr>
+<td>a_tx_clk（125 MHz）</td>
+<td>以太网</td>
+</tr>
+</tbody>
+</table>
+<p>跨域手段：异步 FIFO（数据）、两级同步器（状态）、SDC 中 <code>set_clock_groups -asynchronous</code>。</p>
+<hr />
+<h1 id="14">第二部分 14 个模块算法详解</h1>
+<h2 id="21-raw10_unpacket_2lane-csi_unpacket_2lane">2.1 解包（<code>raw10_unpacket_2lane</code> / <code>csi_unpacket_2lane</code>）</h2>
+<ul>
+<li><strong>解决</strong>：摄像头按 MIPI 规则打包传输，FPGA 要还原像素。</li>
+<li><strong>输入输出</strong>：2 lane 字节流 → 40 位（4 个 10 位像素）/拍。</li>
+<li><strong>步骤</strong>：① 两 lane 字节按序合并；② 每 5 字节还原 4 个 10 位像素（前 4 字节是高 8 位，第 5 字节是 4 个低 2 位）；③ 附 <code>tuser</code>（帧首）/<code>tlast</code>（行末）。</li>
+<li><strong>为什么</strong>：统一"一拍 4 点"，下游节奏一致。</li>
+<li><strong>被问</strong>："2 lane 带宽够 1280×720@60 的 RAW10。"</li>
+</ul>
+<h2 id="22-blcv">2.2 黑电平（<code>BLC.v</code>）</h2>
+<ul>
+<li><strong>解决</strong>：传感器全黑输出约 15 而不是 0。</li>
+<li><strong>步骤</strong>：每通道减偏移，负数钳 0。</li>
+<li><strong>参数</strong>：四通道各 15（10 位域）。</li>
+<li><strong>为什么</strong>：不归零，暗部发灰，且会被后面的平均和增益放大。</li>
+<li><strong>被问</strong>："四通道分开是 Bayer 四色黑电平不同；钳 0 防止无符号回绕变亮。"</li>
+</ul>
+<h2 id="23-demosaic_4x_2_0">2.3 去马赛克（<code>demosaic_4x_2_0</code>）</h2>
+<ul>
+<li><strong>解决</strong>：Bayer 一格一色，要补成 RGB。</li>
+<li><strong>输入输出</strong>：40 位（4 Bayer）→ 128 位（4 RGB888）。</li>
+<li><strong>步骤</strong>：
+  1. 行缓存存 2 行，加当前行组成 3×3 窗口；
+  2. 边界由 <code>zhenghe.v</code> 处理；
+  3. 双线性：R/B 点缺的 G 取十字 4 邻居平均、缺的另一色取对角 4 邻居平均；G 点缺的 R/B 取左右或上下 2 邻居平均。</li>
+<li><strong>参数</strong>：BGGR；流水对齐延迟 50。</li>
+<li><strong>为什么</strong>：只用加法移位，无乘法器，60fps 可跑。</li>
+<li><strong>缺点</strong>：边缘伪色、拉链效应。</li>
+<li><strong>被问</strong>："伪色在黑白交界出现，后面 Sobel/卡通/色块不敏感。"</li>
+</ul>
+<h2 id="24-data128_96-data96_128">2.4 位宽转换（<code>data128_96</code> / <code>data96_128</code>）</h2>
+<ul>
+<li><strong>解决</strong>：两种存放格式互换。</li>
+<li><strong>格式</strong>：128 位 = 4 像素 × 32 位（RGB888 + 8 位空位）；96 位 = 4 像素 × 24 位（紧凑）。</li>
+<li><strong>步骤</strong>：<code>data128_96</code> 是一句 assign，取每个 32 位槽的低 24 位；<code>data96_128</code> 用节拍状态机装回 32 位槽并重新对齐帧/行标志。</li>
+<li><strong>为什么</strong>：DDR/显示侧 32 位对齐方便；ISP 内部紧凑省带宽和寄存器。</li>
+<li><strong>被问</strong>："不改变像素值，只重排。"</li>
+</ul>
+<h2 id="25-ae-aec_stats_96">2.5 AE 统计（<code>aec_stats_96</code>）</h2>
+<ul>
+<li><strong>解决</strong>：判断画面太亮/太暗，供 AE 闭环调曝光和增益。</li>
+<li><strong>输入输出</strong>：视频流 → <code>too_bright</code> / <code>too_dark</code> / <code>frame_toggle</code> / <code>frame_sum</code>。</li>
+<li><strong>步骤</strong>：
+  1. 每 256 拍取一个绿点，一帧约 900 个；
+  2. 累加 <code>green[7:2]</code>（高 6 位，900×63=56700 装进 16 位）；
+  3. 过曝：绿 ≥250 的点数 &gt;29（约 1/32）置位、&lt;14（约 1/64）解除；
+  4. 欠曝：整帧和 &lt;10800（均值 12/63 ≈ 48/255）置位、&gt;14400（≈64）解除。</li>
+<li><strong>为什么用绿</strong>：绿最接近人眼亮度（约 0.59 权重）、Bayer 里绿点最多、且 AWB 不改绿。</li>
+<li><strong>为什么带回差</strong>：防止亮度在门限附近来回抖。</li>
+<li><strong>为什么在 AWB/Gamma 前</strong>：拿到原始亮度，调色不影响判断。</li>
+<li><strong>被问</strong>："满屏纯绿场景可能误判，这是资源折中。"</li>
+</ul>
+<h2 id="26-radial_tint_96">2.6 径向色偏（<code>radial_tint_96</code>）</h2>
+<ul>
+<li><strong>解决</strong>：镜头四角色偏/暗角。</li>
+<li><strong>步骤</strong>：① 算 <code>r² = dx² + 3·dy²</code>（16:9 椭圆）；② <code>r²&gt;&gt;16</code> 得 8 档；③ 查表给 R/B 系数（单位 1/64，R 从 0 到 −7，G 恒 0，B 取 R 一半）。</li>
+<li><strong>为什么</strong>：两个乘法器即可；绿不动，避免与 AWB 打架。</li>
+</ul>
+<h2 id="27-awbv">2.7 白平衡（<code>awb.v</code>）</h2>
+<ul>
+<li><strong>解决</strong>：不同色温下白色偏色。</li>
+<li><strong>步骤</strong>：① 一帧内 4 路并行累加 R/G/B；② 灰度世界：<code>gain_R=(sum_G&lt;&lt;16)/sum_R</code>，蓝同理；③ 像素乘增益；④ 像素先存 delay RAM 等 50 拍。</li>
+<li><strong>参数</strong>：8 个除法器，<code>PIPLE=50</code>；delay RAM 96×2048。</li>
+<li><strong>为什么</strong>：灰度世界简单有效；G 当基准因为最接近亮度。</li>
+<li><strong>缺点</strong>：单色场景（满屏红）可能偏色。</li>
+</ul>
+<h2 id="28-gammagamma_96">2.8 Gamma（<code>gamma_96</code>）</h2>
+<ul>
+<li><strong>解决</strong>：画面偏暗，暗部细节少。</li>
+<li><strong>步骤</strong>：① 减黑阶 4；② 四段折线：&lt;64 ×1.75、64–128 ×1.25、128–192 ×0.75、&gt;192 ×0.25；③ 饱和度：<code>mid=(R+G+B)&gt;&gt;2</code>，<code>out=C±(C−mid)×3/8</code>，双边钳位；④ 全部移位加法。</li>
+<li><strong>参数</strong>：<code>I_bypass</code> 可关（模式 6 左半屏）。</li>
+<li><strong>为什么</strong>：折线 0 DSP；乘法器版本要 24 个 DSP。</li>
+<li><strong>被问</strong>："曲线是上板看效果定的。"</li>
+</ul>
+<h2 id="29-sobeledge_detect_96">2.9 Sobel（<code>edge_detect_96</code>）</h2>
+<ul>
+<li><strong>解决</strong>：找轮廓。</li>
+<li><strong>步骤</strong>：① 灰度 <code>R/4+G/2+B/4</code>；② 横向 1-2-1 加权；③ <code>gx=右−左</code>、<code>gy=下−上</code>；④ <code>mag=|gx|+|gy|</code>；⑤ 双门限：≥110 强边、≥69（5/8）弱边、弱边要接强边。</li>
+<li><strong>参数</strong>：阈值由上层传（边缘显示 80、卡通 60 的历史值，当前 110）。</li>
+<li><strong>为什么</strong>：绝对值代替开方省资源；双门限治"断线 vs 噪点"。</li>
+<li><strong>显示</strong>：8 位梯度灰度（不是二值）。</li>
+<li><strong>被问</strong>："二值化在亮面和暗面不能同时调好。"</li>
+</ul>
+<h2 id="210-cartoon_effect_96">2.10 卡通（<code>cartoon_effect_96</code>）</h2>
+<ul>
+<li><strong>解决</strong>：漫画效果。</li>
+<li><strong>步骤</strong>：① 3 抽头平滑 <code>(l+2c+r)&gt;&gt;2</code>；② 每通道保留高 N 位再复制填满 8 位；③ 强边涂黑。</li>
+<li><strong>参数</strong>：<code>QUANT_BITS</code> 2/3/4 → 64/512/4096 色。</li>
+<li><strong>为什么</strong>：先平滑再量化，防噪声闪块。</li>
+</ul>
+<h2 id="211-color_detect_96-color_box_ccl_96-box_overlay_96">2.11 色块识别（<code>color_detect_96</code> + <code>color_box_ccl_96</code> + <code>box_overlay_96</code>）</h2>
+<ul>
+<li>详见第三部分专题。</li>
+</ul>
+<h2 id="212-motion_detect_96">2.12 运动检测（<code>motion_detect_96</code>）</h2>
+<ul>
+<li><strong>解决</strong>：找出在动的区域。</li>
+<li><strong>步骤</strong>：① 画面切 32px 宽的条，共 28800 条；② 每条算平均亮度（R/4+G/2+B/4）；③ 三帧差（当前/上帧/上上帧，双 bank）；④ 差 &gt;12 判运动。</li>
+<li><strong>输出</strong>：运动条数（二进制 + BCD）和运动区域框。</li>
+<li><strong>为什么三帧</strong>：两帧差对慢动作/噪声易误判；两个 bank 总位数与原来相同，BRAM 没多。</li>
+</ul>
+<h2 id="213-osd-hdmihdmi_mixerv">2.13 OSD / HDMI（<code>hdmi_mixer.v</code>）</h2>
+<ul>
+<li><strong>解决</strong>：把模式名、提示、数值、Logo 叠到画面。</li>
+<li><strong>步骤</strong>：① 模式名与 <code>L:OFF R:ON</code>；② <code>EXP/GAIN</code> 用 Double Dabble 转 BCD；③ 查字模叠加；④ HDMI 时序输出（像素 74.25M、串行 371.25M）。</li>
+<li><strong>为什么</strong>：Double Dabble 纯移位加法，不用除法。</li>
+</ul>
+<h2 id="214">2.14 控制（按键 / 以太网）</h2>
+<ul>
+<li><strong>做法</strong>：<code>I_button[0]</code> 循环 0–7；<code>I_button[1]</code> 开关 Logo；UDP <code>0x01</code> 命令只接受 0–4；模式帧首锁存。</li>
+<li><strong>为什么</strong>：5/6/7 是新增演示模式，不扩网络协议，收敛风险。</li>
+</ul>
+<hr />
+<h1 id="_2">第三部分 色块识别算法专题</h1>
+<h2 id="31">3.1 目标</h2>
+<p>红、绿、蓝各找最多 4 个色块，输出外接框 + 质心。</p>
+<h2 id="32">3.2 第一步：单像素判色</h2>
+<p><strong>判据</strong>：主导通道比其他通道高出自身值的一定比例（可运行时调档）：</p>
+<table>
+<thead>
+<tr>
+<th>档</th>
+<th>比例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>2/16 = 12.5%</td>
+</tr>
+<tr>
+<td>1</td>
+<td>3/16 = 18.75%</td>
+</tr>
+<tr>
+<td>2</td>
+<td>4/16 = 25%</td>
+</tr>
+<tr>
+<td>3</td>
+<td>5/16 = 31.25%</td>
+</tr>
+</tbody>
+</table>
+<p>当前默认：红 3、绿 0、蓝 3。</p>
+<p><strong>绝对亮度兜底</strong>：<code>I_min_bright = 45</code>，暗场景里比例差只有几个码，噪声会误触发。</p>
+<p><strong>调参故事</strong>（答辩可讲）：</p>
+<ul>
+<li>红色原本 25%，皮肤正好卡在门限 → 手被框成红色 → 提到 31.25%；</li>
+<li>试过 62.5% 太严，真红块（200,80,70）都进不来 → 回退；</li>
+<li>试过 YCbCr 色度判据（对亮度免疫、更标准），上板后"只有蓝色能识别" → 回退到相对余量 + 绝对门限。</li>
+</ul>
+<h2 id="33">3.3 第二步：组级实心度</h2>
+<p>一拍 4 像素为一组，组内命中 ≥ <code>MIN_RUN=3</code> 才算实心组。</p>
+<p><strong>作用</strong>：挡零散噪点，只让成片命中进入框。</p>
+<p><strong>边缘屏蔽</strong>：只挡四角（横纵边距同时命中），不是整圈。整圈会丢 23.4% 画面，而四角阴影只占 1.56%。</p>
+<h2 id="34">3.4 第三步：连通域轨迹</h2>
+<ul>
+<li>每色 4 条轨迹（<code>NTRK=4</code>）；</li>
+<li>同行：相邻组在 <code>GAPX=4</code> 组（16px）内可延续；</li>
+<li>跨行：<code>GAPY=16</code> 行内（容忍 15 行空白，治高光带切断）；</li>
+<li>匹配不上开新轨迹。</li>
+</ul>
+<p><strong>帧末结算</strong>：</p>
+<ol>
+<li>面积 &lt; <code>AREA_TH=300</code> 丢；</li>
+<li>面积 &gt; <code>AREA_MAX=250000</code>（占画面 27%）丢；</li>
+<li>按面积取前 4（4 条轨迹退化成 4 元素排序网络）；</li>
+<li>rank1 算真质心（Σx/n, Σy/n）；</li>
+<li>rank2~4 用框中心（省 3 个除法器）；</li>
+<li>框外扩几像素。</li>
+</ol>
+<h2 id="35">3.5 输出格式</h2>
+<pre><code>{cy[9:0], cx[10:0], valid, left[10:0], right[10:0], top[9:0], bottom[9:0]}
+</code></pre>
+<p>每色 4 个框 × 64 位 = 192 位；<code>O_det_boxes</code> 是 rank1，送 HDMI 画标签/十字。</p>
+<h2 id="36-minmax">3.6 为什么不用全画面 min/max</h2>
+<p>两个同色物体会被一个框圈住；角落噪点把框撑到全屏；命中数在门限附近会闪。</p>
+<h2 id="37-4">3.7 为什么是 4 条轨迹</h2>
+<p>8 条时轨迹表组合扫描深度 23 级，ISP 域 16.668ns 时序不够；4 条后变址 2 位、4 选 1，深度减半。</p>
+<h2 id="38">3.8 参数速查</h2>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>margin 档</td>
+<td>3/0/3</td>
+<td>红/绿/蓝 31.25%/12.5%/31.25%</td>
+</tr>
+<tr>
+<td><code>I_min_bright</code></td>
+<td>45</td>
+<td>绝对亮度兜底</td>
+</tr>
+<tr>
+<td><code>MIN_RUN</code></td>
+<td>3</td>
+<td>组内至少 3/4 命中</td>
+</tr>
+<tr>
+<td><code>AREA_TH</code></td>
+<td>300</td>
+<td>面积下限</td>
+</tr>
+<tr>
+<td><code>AREA_MAX</code></td>
+<td>250000</td>
+<td>面积上限</td>
+</tr>
+<tr>
+<td><code>NTRK</code></td>
+<td>4</td>
+<td>每色轨迹数</td>
+</tr>
+<tr>
+<td><code>GAPX</code></td>
+<td>4 组</td>
+<td>横向容差</td>
+</tr>
+<tr>
+<td><code>GAPY</code></td>
+<td>16 行</td>
+<td>纵向容差</td>
+</tr>
+<tr>
+<td><code>EDGE_MASK</code></td>
+<td>32/18</td>
+<td>四角屏蔽</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1 id="_3">第四部分 名词表</h1>
+<h2 id="41">4.1 图像与颜色</h2>
+<ul>
+<li><strong>像素</strong>：图像的最小点。</li>
+<li><strong>位（bit）</strong>：二进制位；8 位=0~255，10 位=0~1023。</li>
+<li><strong>RGB888</strong>：每通道 8 位，共 24 位。</li>
+<li><strong>Bayer</strong>：一格一色的传感器排列。</li>
+<li><strong>BGGR</strong>：Bayer 的一种顺序（本工程）。</li>
+<li><strong>亮度（luma）</strong>：R/4+G/2+B/4 之类的加权和。</li>
+<li><strong>色度（chroma）</strong>：颜色偏离灰的程度；Cb/Cr 是蓝色度/红色度。</li>
+<li><strong>色温</strong>：光源偏暖（黄）或偏冷（蓝），白平衡要补偿。</li>
+<li><strong>曝光</strong>：传感器积分时间。</li>
+<li><strong>增益</strong>：模拟放大倍数。</li>
+<li><strong>过曝</strong>：像素接近满量程，细节丢失。</li>
+<li><strong>欠曝</strong>：像素接近 0，暗部丢失。</li>
+<li><strong>动态范围</strong>：最亮与最暗可分辨之比。</li>
+<li><strong>伪色</strong>：插值比例错误导致边缘出现彩边。</li>
+<li><strong>饱和度</strong>：颜色浓淡。</li>
+<li><strong>对比度</strong>：明暗差异。</li>
+<li><strong>Gamma</strong>：亮度的非线性映射，用来提亮暗部或压高光。</li>
+<li><strong>量化</strong>：把连续值压成有限档（卡通化用）。</li>
+</ul>
+<h2 id="42">4.2 算法</h2>
+<ul>
+<li><strong>双线性插值</strong>：用 2 或 4 个邻居平均补缺失值。</li>
+<li><strong>行缓存</strong>：存前几行数据，用于构造 3×3 窗口。</li>
+<li><strong>Sobel</strong>：用 3×3 差分算横向/纵向梯度。</li>
+<li><strong>梯度幅值</strong>：<code>|gx|+|gy|</code>（近似）。</li>
+<li><strong>双门限</strong>：强门限必留，弱门限看是否连通强边。</li>
+<li><strong>滞回（hysteresis）</strong>：进入/退出用不同门限，防抖。</li>
+<li><strong>NMS</strong>：非极大值抑制（本工程未做）。</li>
+<li><strong>连通域（CCL）</strong>：相邻同色像素连成一块。</li>
+<li><strong>轨迹跟踪</strong>：跨帧把同一目标连起来。</li>
+<li><strong>包围盒（bbox）</strong>：包住目标的最小矩形。</li>
+<li><strong>质心</strong>：块内坐标平均值。</li>
+<li><strong>三帧差</strong>：当前帧与前后帧比较找运动。</li>
+<li><strong>中值滤波</strong>：取中位数去噪。</li>
+<li><strong>Double Dabble</strong>：二进制转 BCD（十进制显示）。</li>
+</ul>
+<h2 id="43">4.3 硬件与时序</h2>
+<ul>
+<li><strong>时钟域</strong>：同一时钟驱动的逻辑范围。</li>
+<li><strong>CDC</strong>：跨时钟域传输，需特殊处理。</li>
+<li><strong>亚稳态</strong>：触发器采样到不稳定值的状态。</li>
+<li><strong>两级同步器</strong>：连续两拍采样，降低亚稳态概率。</li>
+<li><strong>异步 FIFO</strong>：跨域传数据，指针用格雷码。</li>
+<li><strong>流水线</strong>：每拍完成一步，延迟固定。</li>
+<li><strong>建立时间/保持时间</strong>：数据必须在时钟沿前后稳定的时间。</li>
+<li><strong>WNS/TNS</strong>：最差裕量/总违例，负数即违例。</li>
+<li><strong>Fmax</strong>：路径能跑的最高频率。</li>
+<li><strong>SDC</strong>：时序约束文件。</li>
+<li><strong>false path</strong>：声明不需要按同步时序检查的路径。</li>
+<li><strong>Slice/LUT/ERAM/DSP/PLL</strong>：FPGA 资源类型。</li>
+<li><strong>BRAM/ERAM</strong>：块状存储器。</li>
+</ul>
+<h2 id="44">4.4 接口与协议</h2>
+<ul>
+<li><strong>MIPI CSI-2</strong>：摄像头串行接口标准。</li>
+<li><strong>RAW10</strong>：每像素 10 位的原始格式。</li>
+<li><strong>lane</strong>：MIPI 的数据通道。</li>
+<li><strong>D-PHY</strong>：MIPI 的物理层。</li>
+<li><strong>AXI4-Stream</strong>：<code>tdata/tvalid/tready/tlast/tuser</code> 流接口。</li>
+<li><strong>tuser/tlast</strong>：帧首/行末标志。</li>
+<li><strong>RGMII</strong>：千兆以太网接口。</li>
+<li><strong>UDP</strong>：无连接传输协议。</li>
+<li><strong>I2C</strong>：传感器配置总线。</li>
+<li><strong>UART</strong>：串口。</li>
+<li><strong>TMDS</strong>：HDMI 的差分串行编码。</li>
+<li><strong>HDMI</strong>：显示接口。</li>
+</ul>
+<h2 id="45">4.5 系统</h2>
+<ul>
+<li><strong>帧缓存</strong>：存整帧的 DDR 区域（本工程 4 帧基址）。</li>
+<li><strong>帧率</strong>：每秒帧数（配置 60fps）。</li>
+<li><strong>带宽</strong>：单位时间传输的数据量。</li>
+<li><strong>分辨率</strong>：1280×720。</li>
+<li><strong>延迟</strong>：从采集到显示的拍数/时间。</li>
+</ul>
+<hr />
+<h1 id="_4">第五部分 答辩问答</h1>
+<p><strong>Q1：系统架构？</strong>
+MIPI → 解包 → BLC → 去马赛克 → AE 统计/径向色偏/AWB/Gamma → 算法 → OSD → HDMI；控制走按键/UART/UDP。</p>
+<p><strong>Q2：为什么多时钟域？</strong>
+MIPI 字节时钟、100M ISP、DDR、74.25M 像素、371.25M 串行、125M 以太网；跨域用异步 FIFO + 两级同步器，SDC 声明异步组。</p>
+<p><strong>Q3：AWB 怎么做？</strong>
+帧内 RGB 累加，灰度世界算 R/B 增益（<code>(sumG&lt;&lt;16)/sumR</code>），8 个 50 级流水除法器，delay RAM 对齐。</p>
+<p><strong>Q4：Sobel 阈值怎么定？</strong>
+强门限 110、弱门限 5/8 自动跟随；双门限滞回治断线和噪点。</p>
+<p><strong>Q5：色块识别怎么做的？</strong>
+相对色度判据（12.5%~31.25% 可调）+ 绝对亮度 45 兜底；组内 3/4 命中；每色 4 条连通域轨迹；面积 300~250000 过滤，取前 4，rank1 算真质心。</p>
+<p><strong>Q6：时序怎么收敛的？</strong>
+第一轮 WNS −0.231ns，15 个违例端点全是 AE 同步器首级；加定向 false path（只放松首级，第二级仍受约束）；第二轮 +0.136/+0.020ns，10 个时钟组 0 违例。</p>
+<p><strong>Q7：资源？</strong>
+Slice 19070/21216（89.88%）、ERAM 80/108、DSP 39/40（布局布线后报告）。</p>
+<p><strong>Q8：你的贡献？</strong>
+ISP 链路集成与调试、AWB/Gamma 分屏、AE 数值跨域显示、模式 0–7 扩展、时序收敛、构建与交付文档。</p>
+<p><strong>Q9：不足？</strong>
+Slice 接近上限；未做 LSC 分区增益；未上板整机实测；DSI/MCU 是参考设计遗留。</p>
+<p><strong>Q10：边界？</strong>
+模式 5/6 是同帧左右空间对照；AE 不做双曝光分屏；以太网只支持 0–4。</p>
+<hr />
+<h1 id="_5">第六部分 数据口径</h1>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>数值</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slice</td>
+<td>19070/21216（89.88%）</td>
+<td>布局布线后 <code>final_area.rpt</code></td>
+</tr>
+<tr>
+<td>ERAM</td>
+<td>80/108</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>DSP</td>
+<td>39/40</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>Setup WNS</td>
+<td>+0.136 ns，TNS 0</td>
+<td>布局布线后 <code>final_timing.rpt</code></td>
+</tr>
+<tr>
+<td>Hold WNS</td>
+<td>+0.020 ns，TNS 0</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>MIPI 主通路</td>
+<td>+0.147 ns，Fmax 60.53 MHz</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>HDMI</td>
+<td>+1.150 ns，Fmax 82.08 MHz</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>以太网</td>
+<td>+0.136 ns，Fmax 127.16 MHz</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+<p><strong>说数据必须带"布局布线后报告"，不要说是实测。</strong></p>
+</body>
+</html>

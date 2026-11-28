@@ -44,5 +44,5 @@ module pulse_cnt(
             end
         end
     end
-
+parameter  = ;
 endmodule

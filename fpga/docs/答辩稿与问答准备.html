@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>答辩稿与问答准备.md</title>
+<style>
+@page { size: A4; margin: 16mm 14mm; }
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 10.5pt; line-height: 1.55; color: #111; max-width: 190mm; margin: 0 auto;
+}
+h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 6px; }
+h2 { font-size: 14pt; margin-top: 18px; border-left: 5px solid #2a6fdb; padding-left: 8px; }
+h3 { font-size: 12pt; margin-top: 12px; color: #1a1a1a; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 9.5pt;
+       background: #f2f4f7; padding: 1px 4px; border-radius: 3px; }
+pre { background: #f7f8fa; border: 1px solid #d8dde6; border-radius: 4px;
+      padding: 8px 10px; overflow-x: auto; page-break-inside: avoid; }
+pre code { background: none; padding: 0; font-size: 9pt; line-height: 1.35; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; page-break-inside: avoid; }
+th, td { border: 1px solid #bbb; padding: 4px 6px; font-size: 9.5pt; vertical-align: top; }
+th { background: #eef2f8; }
+blockquote { border-left: 4px solid #ccc; margin-left: 0; padding-left: 10px; color: #555; }
+hr { border: none; border-top: 1px dashed #bbb; margin: 14px 0; }
+@media print { body { max-width: none; } }
+</style>
+</head>
+<body>
+<h1 id="ph1p35">PH1P35 实时视觉系统 · 答辩稿与问答准备</h1>
+<blockquote>
+<p>依据：<code>fpga/README.md</code>、<code>docs/WORK_LOG.md</code>、<code>docs/OPERATION_LOG.md</code>、<code>docs/VIDEO_SCRIPT_RUBRIC_3MIN.md</code>、
+<code>reports/final_timing.rpt</code>、<code>project/td_project/camera_to_dsi_display.sdc</code>。
+所有数字都标注了来源阶段；<strong>没上板实测的，回答时主动说明</strong>。</p>
+</blockquote>
+<hr />
+<h1 id="30">一、30 秒定位（开场就说这句）</h1>
+<blockquote>
+<p>"这是一个基于安路 PH1P35 的实时数字图像处理系统：MIPI 摄像头输入，FPGA 内完成去马赛克、
+自动曝光统计、白平衡、Gamma 和多种图像算法，再通过 HDMI 实时输出，同时支持以太网命令和板上按键切换模式。"</p>
+</blockquote>
+<p>一句话要素：<strong>PH1P35 + MIPI 进 + 实时 ISP + HDMI 出 + 多模式</strong>。</p>
+<hr />
+<h1 id="3">二、3 分钟讲解稿（按评分点排）</h1>
+<h2 id="000030">0:00–0:30 效果先行</h2>
+<p>"摄像头看到画面，屏幕实时显示处理结果：边缘、卡通、颜色跟踪、运动检测都能一键切换；
+白平衡和 Gamma 还做了<strong>同帧左右分屏对照</strong>，自动曝光的曝光/增益数值直接显示在屏幕上。"</p>
+<h2 id="030100">0:30–1:00 系统组成</h2>
+<p>"整条链路是：<strong>MIPI 摄像头 → CSI 解包 → 异步 FIFO → DDR 帧缓存 → ISP 处理链 → 视频输出 → OSD 叠加 → HDMI/TMDS</strong>。
+控制侧有按键、UART 和以太网 UDP 命令。"</p>
+<h2 id="100145">1:00–1:45 基础与扩展功能</h2>
+<ul>
+<li>模式 0–4：原图、Sobel 边缘、卡通、颜色跟踪（框 + 十字 + 坐标）、运动检测</li>
+<li>模式 5：AWB 左关右开</li>
+<li>模式 6：Gamma 左关右开</li>
+<li>模式 7：AE 实时画面 + EXP/GAIN 十进制数值</li>
+<li><code>I_button[1]</code>：Logo/OSD 开关</li>
+</ul>
+<h2 id="145230">1:45–2:30 技术亮点（挑两个讲）</h2>
+<ol>
+<li><strong>多时钟域</strong>：MIPI 字节时钟、100 MHz ISP、DDR 用户时钟、74.25 MHz HDMI 像素时钟、371.25 MHz 串行时钟、125 MHz 以太网；
+   跨域用<strong>异步 FIFO</strong>，状态量用<strong>两级同步器</strong>，SDC 里用 <code>set_clock_groups -asynchronous</code> 明确分组。</li>
+<li><strong>时序收敛</strong>：第一轮布线 Setup WNS <strong>−0.231 ns</strong>（15 个违例端点全是新增 AE 同步器首级），
+   加一条<strong>只覆盖同步器首级</strong>的 <code>set_false_path</code>，第二轮 <strong>+0.136 ns / Hold +0.020 ns，10 个时钟组 0 违例</strong>。
+   STA 覆盖率 95.78%，缺口就是这条例外区。</li>
+</ol>
+<h2 id="230300">2:30–3:00 数据与边界</h2>
+<ul>
+<li>资源（布局布线后报告）：Slice <strong>19070/21216（89.88%）</strong>、ERAM 80/108、DSP 39/40、PLL 4/6</li>
+<li>视频主通路 Setup WNS <strong>+0.147 ns，Fmax 60.53 MHz</strong></li>
+<li>主动说明边界：<strong>本版完成了 RTL 修改、综合布线、时序收敛与 bit 生成，尚未完成整机实测验收</strong>；
+  模式 5/6 是同一帧的左右空间区域对照，不是两路独立处理；AE 不做双曝光分屏。</li>
+</ul>
+<hr />
+<h1 id="_1">三、系统架构（背熟这张图）</h1>
+<pre><code>MIPI 摄像头
+   │ 2-lane, raw10
+   ▼
+CSI 解包 / raw10_unpacket
+   │ MIPI_RX_BYTE_CLK 域
+   ▼
+异步 FIFO（w128/w155_d512）
+   │
+   ▼
+video_in ──写──► DDR2 帧缓存（4 个帧基址：0 / 7MB / 14MB / 21MB）
+   │                        │
+   │                       读
+   │                        ▼
+   │                 video_out
+   │                        │
+   ▼                        ▼
+ISP 处理链（100 MHz）: demosaic → 128↔96 位宽转换 → AEC 统计 → 径向色偏 → AWB → Gamma
+   │                        │
+   │                        ├─ Sobel 边缘 / 卡通 / 颜色跟踪 / 运动检测 / 目标框
+   │                        ▼
+   └──────────────► hdmi_mixer（OSD、模式名、EXP/GAIN、Logo）
+                              │ HDMI_PIXEL_CLK 74.25 MHz
+                              ▼
+                        TMDS 串行（371.25 MHz）→ HDMI 显示器
+</code></pre>
+<p><strong>控制通路</strong>：按键（模式 0–7、Logo）、UART、以太网 UDP（<code>0x01</code> 模式命令，仅 0–4）。</p>
+<hr />
+<h1 id="_2">四、关键模块一句话（被问到能接住）</h1>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>design_top_wrapper.v</code></td>
+<td>顶层：端口、PLL、DDR、各子模块例化、按键模式、AE 数值跨域同步</td>
+</tr>
+<tr>
+<td><code>video_in.v</code></td>
+<td>摄像头数据写入 DDR，维护 4 个帧基址与写指针</td>
+</tr>
+<tr>
+<td><code>video_out.v</code></td>
+<td>从 DDR 读帧，送 ISP/显示</td>
+</tr>
+<tr>
+<td><code>isp/isp_top.v</code></td>
+<td>ISP 主链与算法调度，模式 5/6 的左右分屏逻辑在这里</td>
+</tr>
+<tr>
+<td><code>isp/awb/awb.v</code></td>
+<td>白平衡：RGB 统计 → 增益计算（8 个除法器，50 级流水）→ 施加增益；新增 <code>O_raw_tdata</code> 输出原始像素用于对照</td>
+</tr>
+<tr>
+<td><code>isp/awb/divider/</code></td>
+<td>TD 除法器 IP（<code>PIPLE=50</code>），流水实现</td>
+</tr>
+<tr>
+<td><code>hdmi_mixer.v</code></td>
+<td>OSD 叠加：模式名、<code>L:OFF R:ON</code>、<code>EXP/GAIN</code>（复用 Double Dabble 十进制转换）</td>
+</tr>
+<tr>
+<td><code>eth/</code></td>
+<td>UDP 协议栈，<code>0x01</code> 模式命令</td>
+</tr>
+<tr>
+<td><code>constraints_source/pin.adc</code></td>
+<td>引脚约束</td>
+</tr>
+<tr>
+<td><code>td_project/camera_to_dsi_display.sdc</code></td>
+<td>最终时序约束（时钟、异步组、RGMII 延迟、AE 同步例外）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1 id="_3">五、数据表（只背这些，且说清口径）</h1>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>数值</th>
+<th>口径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>器件</td>
+<td>PH1P35MDG324，‑3</td>
+<td>工程配置</td>
+</tr>
+<tr>
+<td>工具</td>
+<td>TD 6.2.168116</td>
+<td>构建记录</td>
+</tr>
+<tr>
+<td>Slice</td>
+<td>19070 / 21216（89.88%）</td>
+<td><strong>布局布线后</strong> <code>final_area.rpt</code></td>
+</tr>
+<tr>
+<td>ERAM</td>
+<td>80 / 108</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>DSP</td>
+<td>39 / 40</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>PLL</td>
+<td>4 / 6</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>Setup WNS</td>
+<td><strong>+0.136 ns</strong>，TNS 0，0 违例端点</td>
+<td><strong>布局布线后</strong> <code>final_timing.rpt</code></td>
+</tr>
+<tr>
+<td>Hold WNS</td>
+<td><strong>+0.020 ns</strong>，TNS 0</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>MIPI 主通路</td>
+<td>+0.147 ns，Fmax 60.53 MHz</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>HDMI 像素时钟</td>
+<td>+1.150 ns，Fmax 82.08 MHz</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>以太网</td>
+<td>+0.136 ns，Fmax 127.16 MHz</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>DDR 用户时钟</td>
+<td>+0.877 ns，Fmax 70.81 MHz</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>与提交版对比</td>
+<td>Slice 少 88（19158→19070）</td>
+<td>构建记录</td>
+</tr>
+</tbody>
+</table>
+<p><strong>说数据时一定带"布局布线后报告"</strong>，不要说"实测"。</p>
+<hr />
+<h1 id="15">六、高频问询（15 问 + 答法）</h1>
+<h2 id="q1">Q1 系统架构讲一下？</h2>
+<p>按第三节的图讲：MIPI 进 → 异步 FIFO → DDR 四帧缓存 → ISP 链 → HDMI。控制面按键/UART/UDP。
+<strong>先讲数据流，再讲时钟域，最后讲算法。</strong></p>
+<h2 id="q2">Q2 为什么有这么多时钟域？跨域怎么处理？</h2>
+<ul>
+<li>MIPI 字节时钟由 D-PHY 恢复，与系统时钟异步；</li>
+<li>ISP 跑 100 MHz；DDR 用户时钟约 70.8 MHz（Fmax）；HDMI 像素 74.25 MHz、串行 371.25 MHz；以太网 125 MHz。</li>
+<li>跨域手段：<strong>异步 FIFO</strong>（视频数据）、<strong>两级同步器</strong>（状态量，如 AE 的 EXP/GAIN 24 MHz→HDMI）、
+  SDC 用 <code>set_clock_groups -asynchronous</code> 分 6 组声明异步。</li>
+</ul>
+<h2 id="q3-awb">Q3 AWB 怎么实现的？</h2>
+<p>帧内统计 RGB 累加 → 求 G/R、G/B 增益 → <strong>8 个 TD 除法器</strong>（<code>PIPLE=50</code> 流水）→ 乘到像素上；
+统计与像素之间有 <strong>delay RAM（96×2048）</strong> 对齐流水延迟。
+模式 5 的对照是在输出端按 x 坐标选"原始像素 / AWB 后像素"（<code>awb_beat_x &lt; 160</code>，1280 px ÷ 4 px/beat = 320 beat 的一半）。</p>
+<h2 id="q4-ddr">Q4 DDR 帧缓存怎么用？</h2>
+<p>4 个帧基址 0 / 7 MB / 14 MB / 21 MB，写指针与读指针分离，视频输入写入、视频输出读出，
+跨 DDR 用户时钟与像素时钟用异步 FIFO 缓冲。</p>
+<h2 id="q5">Q5 帧率多少？延迟多少？</h2>
+<p><strong>如实说</strong>：传感器配置为 60 fps，像素时钟 74.25 MHz 对应 1080p60 时序；
+<strong>实测帧率和端到端延迟以演示为准</strong>（报告里没有实测值，不要编）。
+如果屏幕 OSD 有延迟数值，以现场画面为准。</p>
+<h2 id="q6">Q6 你在这个项目里做了什么？</h2>
+<p>分清"参考设计"和"我的工作"：</p>
+<ul>
+<li>基线：厂商/开源参考的采集-ISP-显示链路；</li>
+<li>我的工作：ISP 链路集成与调试、AWB/Gamma 分屏模式（<code>isp_top.v</code>、<code>awb.v</code> 加原始像素输出）、
+  AE 曝光/增益跨时钟域显示（两级同步 + OSD 十进制）、模式 0–7 按键扩展、时序收敛（定位 AE 同步器违例并加定向例外）、
+  构建与交付文档（<code>reports/</code>、<code>docs/</code>、SHA-256 清单）。</li>
+</ul>
+<h2 id="q7">Q7 时序怎么收敛的？（重点，能讲出过程）</h2>
+<ol>
+<li>第一轮布局布线：Setup WNS <strong>−0.231 ns</strong>，15 个违例端点；</li>
+<li>逐路径看报告：<strong>全部是新增 AE 同步器的首级</strong>（24 MHz→HDMI），MIPI 主通路其实 +0.179 ns；</li>
+<li>加一条<strong>只覆盖 <code>S_a?_hdmi_meta*</code> 首级</strong>的 <code>set_false_path</code>，第二级仍受时序约束；</li>
+<li>第二轮：<strong>+0.136 / +0.020 ns，10 个时钟组 0 违例</strong>，STA 覆盖率 95.78%（缺口即该例外区）。</li>
+</ol>
+<p><strong>强调：只放松同步器首级，没有放松视频主通路。</strong></p>
+<h2 id="q8-dsi-hdmi">Q8 为什么不用 DSI？为什么是 HDMI？</h2>
+<p>板卡和显示器走 HDMI/TMDS；工程里 DSI 相关代码是参考设计遗留，<strong>当前 bit 未启用</strong>。
+显示通路是 <code>O_tmds_*</code>，像素 74.25 MHz、串行 371.25 MHz。</p>
+<h2 id="q9-mcurisc-v">Q9 里面的 MCU/RISC-V 用了吗？</h2>
+<p>没有。当前是纯 RTL 流水线实现，MCU 是参考设计附带、未参与处理。</p>
+<h2 id="q10">Q10 以太网做什么？</h2>
+<p>UDP 协议栈，<code>0x01</code> 命令切换模式（仅 0–4），RGMII 125 MHz；
+SDC 里有 RGMII 的 input/output delay 约束（±2.5 / 2.8 / 1.2 ns）。</p>
+<h2 id="q11-8988">Q11 资源 89.88% 还能加功能吗？</h2>
+<p>接近上限，<strong>不建议再加</strong>。可优化方向：位宽/算法简化（Sobel、卡通）、BRAM 复用、
+把部分统计搬到低时钟域；但任何改动都要重新跑时序。</p>
+<h2 id="q12">Q12 怎么做功能验证的？</h2>
+<ul>
+<li>分模式逐项验证：模式 0–4、5/6 分屏、7 的 EXP/GAIN；</li>
+<li>构建层面：综合 → 布局布线 → 时序/资源报告 → bit；</li>
+<li><strong>上板实测是在评审/演示环节完成</strong>（如果已经测了，就说测了哪些；没测就明说）。</li>
+</ul>
+<h2 id="q13">Q13 遇到最大的困难？</h2>
+<p>时序违例定位（第一轮 −0.231，逐端点追到同步器首级）+ 跨时钟域 + 左右分屏的同帧对齐。
+<strong>讲"怎么定位"比讲"多难"得分高。</strong></p>
+<h2 id="q14">Q14 有什么不足？下一步？</h2>
+<ul>
+<li>Slice 89.88%，扩展空间小；</li>
+<li>未做 AXI/更高带宽接口；</li>
+<li>固定 1280×720 分辨率；</li>
+<li>DSI/MCU 等参考设计遗留未清理；</li>
+<li>下一步：算法级优化、资源裁剪、整机长时间稳定性测试。</li>
+</ul>
+<h2 id="q15">Q15 演示如果出问题怎么办？</h2>
+<ul>
+<li>备用 bit（压缩版 <code>_compress.bit</code>）；</li>
+<li>备用视频/截图；</li>
+<li>串口日志证明链路在跑；</li>
+<li>先讲"设计上是什么"，再说明"现场条件"。</li>
+</ul>
+<hr />
+<h1 id="_4">七、必须主动说的边界（避免被问穿）</h1>
+<ol>
+<li><strong>未完成整机实测</strong>：README 和 OPERATION_LOG 都写明"不等于已上板验收"。
+   如果评审前你已经上板测过，按实测结果更新；没测就明说"构建与时序已完成，实物验收待做"。</li>
+<li><strong>模式 5/6 是同一帧的左右空间区域</strong>，不是两路独立处理；观察物要横跨屏幕中线。</li>
+<li><strong>AE 不做双曝光分屏</strong>：单传感器同一时刻只能一种曝光；模式 7 是同机位前后对比 + 数值显示。</li>
+<li><strong>DSI / MCU 是参考设计遗留</strong>，当前 bit 未使用，不要当成自己实现的功能讲。</li>
+<li><strong>以太网模式命令只支持 0–4</strong>，5/6/7 只能按键切换。</li>
+<li><strong>bit 有 SHA-256 记录</strong>（正式版 <code>BB5D0FE2…C7D83C</code>），第一轮未过时序的 bit 不是交付物。</li>
+</ol>
+<hr />
+<h1 id="_5">八、评审当天流程</h1>
+<h2 id="30_1">提前 30 分钟</h2>
+<ul>
+<li>烧正式 bit（非压缩版），确认 PLL lock、HDMI 有画面；</li>
+<li>逐项过一遍 0–7 模式，确认按键和 OSD；</li>
+<li>准备：白纸 + 彩色物体（AWB）、明暗场景（Gamma）、可移动目标（跟踪/运动）、手电或台灯（AE）。</li>
+</ul>
+<h2 id="3_1">演示顺序（3 分钟）</h2>
+<ol>
+<li>原图 → 边缘 → 卡通（基础算法）</li>
+<li>颜色跟踪：移动目标，指屏幕上的框和坐标</li>
+<li>运动检测：静止 vs 有人经过</li>
+<li>AWB 分屏：白纸横跨中线，暖光/冷光</li>
+<li>Gamma 分屏：暗部纹理</li>
+<li>AE：改变照明，指 EXP/GAIN 数字变化</li>
+<li>收尾：报资源/时序数据 + 说明边界</li>
+</ol>
+<h2 id="_6">回答问题的模板</h2>
+<blockquote>
+<p><strong>结论</strong>（一句话）→ <strong>依据</strong>（模块名/报告名）→ <strong>边界</strong>（实测/未实测）。</p>
+</blockquote>
+<p>例：
+"时序收敛了——布局布线后 Setup +0.136 ns、Hold +0.020 ns、10 个时钟组 0 违例，
+依据是 <code>reports/final_timing.rpt</code>；其中 AE 同步器首级有一条定向例外，第二级仍受约束。"</p>
+<hr />
+<h1 id="checklist">九、最后 checklist</h1>
+<ul>
+<li>[ ] 能背出数据流一句话</li>
+<li>[ ] 能说出 6 个时钟域和 CDC 手段</li>
+<li>[ ] 能讲清楚时序收敛的"定位过程"</li>
+<li>[ ] 能分清"参考设计"和"我的工作"</li>
+<li>[ ] 主动说边界（未上板/分屏本质/DSI 未用）</li>
+<li>[ ] 数据都带"布局布线后报告"口径</li>
+<li>[ ] 演示有备用 bit 和备用视频</li>
+</ul>
+</body>
+</html>

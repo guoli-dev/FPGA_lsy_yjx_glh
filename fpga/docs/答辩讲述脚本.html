@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>答辩讲述脚本.md</title>
+<style>
+@page { size: A4; margin: 16mm 14mm; }
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  font-size: 10.5pt; line-height: 1.55; color: #111; max-width: 190mm; margin: 0 auto;
+}
+h1 { font-size: 20pt; border-bottom: 2px solid #333; padding-bottom: 6px; }
+h2 { font-size: 14pt; margin-top: 18px; border-left: 5px solid #2a6fdb; padding-left: 8px; }
+h3 { font-size: 12pt; margin-top: 12px; color: #1a1a1a; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 9.5pt;
+       background: #f2f4f7; padding: 1px 4px; border-radius: 3px; }
+pre { background: #f7f8fa; border: 1px solid #d8dde6; border-radius: 4px;
+      padding: 8px 10px; overflow-x: auto; page-break-inside: avoid; }
+pre code { background: none; padding: 0; font-size: 9pt; line-height: 1.35; }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; page-break-inside: avoid; }
+th, td { border: 1px solid #bbb; padding: 4px 6px; font-size: 9.5pt; vertical-align: top; }
+th { background: #eef2f8; }
+blockquote { border-left: 4px solid #ccc; margin-left: 0; padding-left: 10px; color: #555; }
+hr { border: none; border-top: 1px dashed #bbb; margin: 14px 0; }
+@media print { body { max-width: none; } }
+</style>
+</head>
+<body>
+<h1 id="_1">项目答辩讲述脚本</h1>
+<blockquote>
+<p>适用：7 分钟主讲述（可压缩到 3 分钟 / 1 分钟）。
+原则：<strong>先结论、再证据、后边界</strong>；数字带口径；不念代码、不堆术语。</p>
+</blockquote>
+<hr />
+<h1 id="_2">一、讲述总原则</h1>
+<ol>
+<li><strong>每段三句话</strong>：是什么 → 为什么这么做 → 结果怎样。</li>
+<li><strong>先说结论</strong>：评委没耐心听推导，先给答案再解释。</li>
+<li><strong>数字带口径</strong>：说"布局布线后报告 +0.136ns"，不说"实测很稳"。</li>
+<li><strong>主动说边界</strong>：未上板、分屏本质、DSI/MCU 未用，主动讲比被问出来强。</li>
+<li><strong>演示配合讲述</strong>：说到哪个模式就切到哪个模式，不要"讲完再演示"。</li>
+</ol>
+<hr />
+<h1 id="7">二、7 分钟完整逐字稿</h1>
+<h2 id="000030">0:00–0:30 开场（站着，看评委）</h2>
+<blockquote>
+<p>"各位老师好，我汇报的是基于安路 PH1P35 的实时数字图像处理系统。
+摄像头 MIPI 输入，FPGA 内完成去马赛克、自动曝光、白平衡、Gamma 和多种图像算法，HDMI 实时输出，支持按键和以太网切换模式。
+我重点讲三件事：系统怎么搭的、我改了什么、数据怎么样。"</p>
+</blockquote>
+<h2 id="030130">0:30–1:30 架构与数据流（指框图/屏幕）</h2>
+<blockquote>
+<p>"整条链路是：MIPI 摄像头 → CSI 解包 → 黑电平 → 去马赛克 → 位宽转换 → AE 统计、径向色偏、白平衡、Gamma → 算法（Sobel、卡通、色块识别、运动检测）→ OSD → HDMI。
+中间经过 DDR 四帧缓存，解决采集和显示的速率匹配。
+系统有七个时钟域：MIPI 字节时钟、100M ISP、DDR、74.25M 像素、371.25M 串行、125M 以太网、24M 传感器配置。
+跨域用异步 FIFO 传数据、两级同步器传状态，SDC 里声明异步时钟组。"</p>
+</blockquote>
+<h2 id="130330">1:30–3:30 功能演示（边切边说）</h2>
+<p><strong>【切模式 0】</strong></p>
+<blockquote>
+<p>"这是原始画面。"</p>
+</blockquote>
+<p><strong>【切模式 1】</strong></p>
+<blockquote>
+<p>"Sobel 边缘。这里我做了两处改动：一是双门限滞回，强边必留、弱边要挨着强边，解决以前'调高断线、调低噪点'的问题；二是显示改成 8 位梯度灰度，不再二值化，所以轮廓是连续的。"</p>
+</blockquote>
+<p><strong>【切模式 2】</strong></p>
+<blockquote>
+<p>"卡通化：先做 3 抽头平滑压噪声，再每通道保留高几位量化，强边涂黑做描边。"</p>
+</blockquote>
+<p><strong>【切模式 3，移动目标】</strong></p>
+<blockquote>
+<p>"颜色跟踪：相对色度判据加亮度兜底，组内 3/4 命中才算实心，每色最多 4 条连通域轨迹，面积 300 到 25 万像素之间才报。屏幕上是框、十字和坐标。"</p>
+</blockquote>
+<p><strong>【切模式 4，人走过】</strong></p>
+<blockquote>
+<p>"运动检测：画面切成 32 像素宽的条，用三帧差——当前帧和上帧、上帧和上上帧两段都超过阈值才算运动，这样得到的是实心区域，不是两帧差那种空心环。运动区域染红并画框。"</p>
+</blockquote>
+<p><strong>【切模式 5，白纸横跨中线，换暖光/冷光】</strong></p>
+<blockquote>
+<p>"这是白平衡的同帧左右对照：左半屏不做白平衡，右半屏做。注意看白纸，右边恢复中性。这里我没有复制两套算法，也没有加帧缓存，只在输出端按 x 坐标选择原始像素还是处理后像素，带宽和存储都不变。"</p>
+</blockquote>
+<p><strong>【切模式 6】</strong></p>
+<blockquote>
+<p>"Gamma 同样左右对照：左边不做、右边做，看暗部细节。"</p>
+</blockquote>
+<p><strong>【切模式 7，改变照明】</strong></p>
+<blockquote>
+<p>"AE 实时画面，屏幕显示曝光和增益的十进制数值。曝光增益在 24M 域、HDMI 在 74.25M 域，我用两级同步器过域。单摄像头同一时刻只能有一种曝光，所以这里做的是同机位前后对比，不是伪造的双曝光分屏。"</p>
+</blockquote>
+<h2 id="330500">3:30–5:00 技术亮点一：同帧分屏</h2>
+<blockquote>
+<p>"为什么说这个是设计上的取舍：
+常规做法要么双摄像头、要么复制整套算法，资源翻倍。
+我的做法是：AWB 模块只增加一条原始像素输出，和 AWB 输出同拍对齐；在输出级按像素 x 坐标选左边原始、右边处理。
+代价是只多了一个选择器，收益是同一帧实时对照，60fps 不掉。
+局限我也说明：这是同一帧的左右空间区域，不是同一个场景处理两遍。"</p>
+</blockquote>
+<h2 id="500600">5:00–6:00 技术亮点二：算法改造（挑两个讲）</h2>
+<blockquote>
+<p>"运动检测：两帧差只能框出物体新旧两条边，是空心环；改成三帧差后，物体当前位置前后两帧都是背景，两段差都大，得到实心区域。切片宽度从 16 改到 32，片数减半，两个 bank 的总位数和原来一个 bank 一样，BRAM 没有增加。"</p>
+<p>"色块识别：最早用全画面 min/max，两个同色物体会被一个框圈住、角落噪点把框撑到全屏。后来改成每色 4 条连通域轨迹，横向 16 像素、纵向 16 行容差，面积上下限 300 到 250000 做语义约束——木门十几万像素，直接拒掉。"</p>
+</blockquote>
+<h2 id="600640">6:00–6:40 技术亮点三：时序收敛（最有含金量）</h2>
+<blockquote>
+<p>"第一轮布局布线，Setup WNS 是 −0.231 纳秒，15 个违例端点。
+我逐端点看报告，发现全部是新增的 AE 同步器首级。
+处理方式是只给这两级同步器的首级加定向 false path，第二级仍然受时序约束，视频主通路一点没动。
+第二轮：Setup +0.136、Hold +0.020，10 个时钟组 0 违例，STA 覆盖率 95.78%。
+资源 Slice 19070/21216，89.88%，DSP 39/40，都比提交版略有优化。"</p>
+</blockquote>
+<h2 id="640700">6:40–7:00 数据、边界与收尾</h2>
+<blockquote>
+<p>"这些数字都来自布局布线后的正式报告，写在 docs 和 reports 里，SHA-256 可核验。
+需要说明：本版完成了 RTL 修改、综合布线和 bit 生成，<strong>整机上板验收还需要现场完成</strong>；DSI 和 MCU 是参考设计遗留，当前 bit 未启用。
+后续计划是把 LSC 分区增益补上、做长时间稳定性测试。
+我的汇报到这里，谢谢。"</p>
+</blockquote>
+<hr />
+<h1 id="3">三、3 分钟精简版（时间被压缩时）</h1>
+<table>
+<thead>
+<tr>
+<th>时间</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0:00–0:25</td>
+<td>开场定位（同 7 分钟版）</td>
+</tr>
+<tr>
+<td>0:25–0:55</td>
+<td>数据流 + 七时钟域一句话</td>
+</tr>
+<tr>
+<td>0:55–2:00</td>
+<td>演示：边缘、跟踪、AWB 分屏、AE（四个就够）</td>
+</tr>
+<tr>
+<td>2:00–2:40</td>
+<td>三个亮点各一句：同帧分屏、三帧差/双门限、时序收敛</td>
+</tr>
+<tr>
+<td>2:40–3:00</td>
+<td>数据 + 边界 + 收尾</td>
+</tr>
+</tbody>
+</table>
+<p><strong>3 分钟版三句亮点</strong>：</p>
+<blockquote>
+<p>"同帧左右分屏，不复制算法不加帧缓存；三帧差运动检测，实心区域代替空心环；时序从 −0.231 收敛到 +0.136，只放松了同步器首级。"</p>
+</blockquote>
+<hr />
+<h1 id="1">四、1 分钟电梯版（评委赶时间）</h1>
+<blockquote>
+<p>"基于 PH1P35 的实时视觉系统：MIPI 进、FPGA 内做 ISP 和多种算法、HDMI 出，七个时钟域，异步 FIFO 跨域。
+我的三个改动：AWB/Gamma 同帧左右分屏，不加算法副本；运动检测改三帧差，得到实心区域；时序收敛到 +0.136ns，只放松同步器首级。
+资源 89.88%，代码和报告都可复现，谢谢。"</p>
+</blockquote>
+<hr />
+<h1 id="_3">五、演示配合清单</h1>
+<table>
+<thead>
+<tr>
+<th>讲到</th>
+<th>切到</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>原始画面</td>
+<td>模式 0</td>
+</tr>
+<tr>
+<td>边缘（双门限/灰度）</td>
+<td>模式 1</td>
+</tr>
+<tr>
+<td>卡通</td>
+<td>模式 2</td>
+</tr>
+<tr>
+<td>色块跟踪</td>
+<td>模式 3，移动目标</td>
+</tr>
+<tr>
+<td>运动检测</td>
+<td>模式 4，人走过</td>
+</tr>
+<tr>
+<td>AWB 分屏</td>
+<td>模式 5，白纸跨中线 + 暖冷光</td>
+</tr>
+<tr>
+<td>Gamma 分屏</td>
+<td>模式 6，暗部纹理</td>
+</tr>
+<tr>
+<td>AE 数值</td>
+<td>模式 7，改变照明</td>
+</tr>
+<tr>
+<td>收尾</td>
+<td>回到模式 0 或全屏效果</td>
+</tr>
+</tbody>
+</table>
+<p><strong>演示前检查</strong>：bit 已烧、HDMI 有画面、按键好用、白纸/彩笔/手电就位、备用 bit 和视频在手边。</p>
+<hr />
+<h1 id="_4">六、被打断/答不上来怎么办</h1>
+<table>
+<thead>
+<tr>
+<th>情况</th>
+<th>应对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>评委插问细节</td>
+<td>先一句话结论，再问"需要我展开吗"，不要长篇</td>
+</tr>
+<tr>
+<td>问到没做过的</td>
+<td>"这个目前没做，原因是资源/时间；替代方案是……"</td>
+</tr>
+<tr>
+<td>问到数据口径</td>
+<td>"这是布局布线后报告的数据，实测数据在现场演示里"</td>
+</tr>
+<tr>
+<td>忘词</td>
+<td>回到三句主线："数据流 → 我改了什么 → 数据怎么样"</td>
+</tr>
+<tr>
+<td>演示卡住</td>
+<td>切备用 bit；先讲设计，说明现场条件</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1 id="_5">七、结尾三句（背下来）</h1>
+<ol>
+<li>"算法主体沿用参考设计，我的工作是集成、改造、调优和时序收敛。"</li>
+<li>"所有数据来自布局布线后的正式报告，可核验、可复现。"</li>
+<li>"整机上板验收还需要现场完成，这是下一步。"</li>
+</ol>
+<hr />
+<h1 id="_6">八、讲述禁忌</h1>
+<ul>
+<li>❌ 不念代码、不念参数表</li>
+<li>❌ 不说"实测 60fps"（没测就别说）</li>
+<li>❌ 不把参考设计的算法说成自己发明</li>
+<li>❌ 不在开场自曝未上板（放到边界段说）</li>
+<li>❌ 不背长段术语，评委听不懂会烦</li>
+</ul>
+</body>
+</html>
