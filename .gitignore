@@ -66,3 +66,7 @@ fpga/project/td_project/log/
 car/project/iar/**/Debug_*/
 car/project/iar/**/Release_*/
 car/project/iar/**/settings/
+
+# --- TD 跑综合时吐在仓库根目录的日志 ---
+/td_*.log
+/td_*.logw
